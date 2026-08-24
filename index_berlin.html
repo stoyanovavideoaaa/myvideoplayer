@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Smooth Video Scrubbing</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: black;
+      width: 100%;
+      height: 100%;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none; /* Забранява системните жестове на браузъра */
+      overscroll-behavior: none;
+    }
+    video {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      pointer-events: none; /* Предотвратява конфликти при натискане върху видеото */
+      background: black;
+    }
+  </style>
+</head>
+<body>
+<!-- Видео тагът с максимална съвместимост за Android/Samsung -->
+<video
+  id="myVideo"
+  preload="auto"
+  muted
+  playsinline
+  webkit-playsinline
+  autoplay
+>
+  <source src="video.mp4" type="video/mp4">
+</video>
+
+<script>
+  const video = document.getElementById('myVideo');
+
+  let isDragging = false;
+  let lastX = 0;
+  let lastTime = 0;
+  let targetTime = 0;
+  let animationFrameId = null;
+  let isPrimed = false; // дали декодерът е "събуден" с play/pause
+
+  // Изчакваме метаданните да заредят
+  video.addEventListener('loadedmetadata', () => {
+    targetTime = video.currentTime;
+    primeVideo();
+  });
+
+  // Много Android/Samsung браузъри не рисуват нов кадър при смяна на
+  // currentTime, докато видеото поне веднъж не е "пуснато".
+  // Затова го пускаме и веднага го спираме, безшумно.
+  function primeVideo() {
+    if (isPrimed) return;
+    const playPromise = video.play();
+    if (playPromise !== undefined) {
+      playPromise
+        .then(() => {
+          video.pause();
+          isPrimed = true;
+        })
+        .catch(() => {
+          // Ако автоматичното пускане е блокирано, ще пробваме
+          // отново при първото докосване на потребителя.
+        });
+    }
+  }
+
+  window.addEventListener('pointerdown', (e) => {
+    isDragging = true;
+    lastX = e.clientX;
+    lastTime = performance.now();
+
+    if (!isPrimed) primeVideo(); // резервен опит при първо докосване
+
+    if (video.duration) {
+      targetTime = video.currentTime;
+    }
+
+    if (!animationFrameId) {
+      animationFrameId = requestAnimationFrame(updateVideoFrame);
+    }
+  }, { passive: true });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!isDragging || !video.duration) return;
+    const currentTime = performance.now();
+    const deltaTime = currentTime - lastTime;
+    const deltaX = e.clientX - lastX;
+
+    if (deltaTime > 5) {
+      const speed = Math.abs(deltaX / deltaTime); // px/ms
+
+      // Скоростен коефициент (бързо махане = прескача повече)
+      const speedMultiplier = 1 + Math.pow(speed, 1.6) * 2.5;
+
+      const baseSensitivity = 1000;
+      const timeChange = (deltaX / baseSensitivity) * video.duration * speedMultiplier;
+
+      targetTime = Math.max(0, Math.min(video.duration, targetTime + timeChange));
+      lastX = e.clientX;
+      lastTime = currentTime;
+    }
+  }, { passive: true });
+
+  function updateVideoFrame() {
+    if (video.duration && Math.abs(video.currentTime - targetTime) > 0.01) {
+      video.currentTime = targetTime;
+    }
+    if (isDragging) {
+      animationFrameId = requestAnimationFrame(updateVideoFrame);
+    } else {
+      animationFrameId = null;
+    }
+  }
+
+  const stopDragging = () => {
+    isDragging = false;
+  };
+  window.addEventListener('pointerup', stopDragging);
+  window.addEventListener('pointercancel', stopDragging);
+</script>
+</body>
+</html>
